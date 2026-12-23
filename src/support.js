@@ -16,21 +16,27 @@ const template = (s) => `Your order is ${s.status}.` +
   (s.eta_seconds ? ` Estimated arrival in about ${Math.ceil(s.eta_seconds / 60)} minutes.` : '') +
   (s.delay_reason ? ` Delay reason: ${s.delay_reason.replaceAll('_', ' ').toLowerCase()}.` : '');
 
-async function askGemini(question, orderId, facts) {
-  const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const BASE = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function askModel(model, question, orderId, facts) {
   const contents = [{ role: 'user', parts: [{ text: `Order id: ${orderId}\nQuestion: ${question}` }] }];
   const call = async (mode) => {
-    const started = Date.now();
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST', signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS || 20000)),
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify({ contents, tools, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } }, toolConfig: { functionCallingConfig: { mode } },
-        systemInstruction: { parts: [{ text: 'You are food delivery support. Answer in 2 short sentences using only get_order results. Never guess a status, time or reason.' }] } }),
-    });
-    if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    const content = (await r.json()).candidates[0].content;
-    console.log(`Gemini ${mode} call took ${Date.now() - started} ms`);
-    return content;
+    for (let attempt = 1; ; attempt++) {
+      const started = Date.now();
+      const r = await fetch(`${BASE}/models/${model}:generateContent`, {
+        method: 'POST', signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS || 12000)),
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+        body: JSON.stringify({ contents, tools, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } }, toolConfig: { functionCallingConfig: { mode } },
+          systemInstruction: { parts: [{ text: 'You are food delivery support. Answer in 2 short sentences using only get_order results. Never guess a status, time or reason.' }] } }),
+      });
+      // busy (503) or rate limited (429): wait a moment and try the same model again
+      if ((r.status === 503 || r.status === 429) && attempt < 3) { await wait(800 * attempt); continue; }
+      if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
+      const content = (await r.json()).candidates[0].content;
+      console.log(`Gemini ${model} ${mode} call took ${Date.now() - started} ms`);
+      return content;
+    }
   };
   const first = await call('ANY'); // forces a tool call
   const { functionCall } = first.parts.find((p) => p.functionCall);
@@ -39,6 +45,17 @@ async function askGemini(question, orderId, facts) {
   const answer = (await call('NONE')).parts.map((p) => p.text || '').join('').trim();
   if (!answer) throw new Error('Empty answer');
   return answer;
+}
+
+// try the main model, then a backup model if the main one keeps failing
+async function askGemini(question, orderId, facts) {
+  const models = [process.env.GEMINI_MODEL || 'gemini-helium', process.env.GEMINI_FALLBACK_MODEL || 'gemini-4-hydrogen'];
+  let lastError;
+  for (const model of models) {
+    try { return await askModel(model, question, orderId, facts); }
+    catch (err) { lastError = err; console.error(`Model ${model} failed: ${err.message.slice(0, 200)}`); }
+  }
+  throw lastError;
 }
 
 export const supportRouter = Router();
