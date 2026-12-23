@@ -60,7 +60,7 @@ async function askGemini(question, orderId, facts) {
 
 export const supportRouter = Router();
 
-supportRouter.post('/ask', requireRole('customer'), rateLimit('support', 10, (req) => req.user.sub), async (req, res) => {
+supportRouter.post('/ask', requireRole('customer'), rateLimit('support', Number(process.env.SUPPORT_LIMIT || 30), (req) => req.user.sub), async (req, res) => {
   const { question, order_id } = z.object({
     question: z.string().min(1).max(500), order_id: z.string().uuid().optional() }).parse(req.body);
   const { rows: [order] } = await db.query(

@@ -51,7 +51,7 @@ node scripts/check-rules.js   # 30 s offer timeout and 60 s offline rule
 Results on the live link: the simulator delivered 200 of 200 orders with 0 double assignments in about 68 s, and all 5 rule checks passed.
 
 ## Bonus
-Rate limiting (login: 20/min per IP; support: 10/min per user), using Redis.
+Rate limiting with Redis (login: 300/min per IP; support: 30/min per user; both configurable).
 
 ## Known limits
 - ETA is straight-line distance at 20 km/h plus preparation time, not road routing.

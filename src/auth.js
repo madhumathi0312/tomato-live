@@ -37,7 +37,7 @@ authRouter.post('/register', async (req, res) => {
   res.status(201).json({ id: rows[0].id, token: signToken(rows[0]) });
 });
 
-authRouter.post('/login', rateLimit('login', 20, (req) => req.ip), async (req, res) => {
+authRouter.post('/login', rateLimit('login', Number(process.env.LOGIN_LIMIT || 300), (req) => req.ip), async (req, res) => {
   const { email, password } = credentials.parse(req.body);
   const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase()]);
   const ok = rows[0] && (await bcrypt.compare(password, rows[0].password_hash));
