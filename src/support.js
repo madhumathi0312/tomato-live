@@ -20,14 +20,17 @@ async function askGemini(question, orderId, facts) {
   const model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
   const contents = [{ role: 'user', parts: [{ text: `Order id: ${orderId}\nQuestion: ${question}` }] }];
   const call = async (mode) => {
+    const started = Date.now();
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: 'POST', signal: AbortSignal.timeout(8000),
+      method: 'POST', signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS || 20000)),
       headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
-      body: JSON.stringify({ contents, tools, toolConfig: { functionCallingConfig: { mode } },
+      body: JSON.stringify({ contents, tools, generationConfig: { thinkingConfig: { thinkingLevel: 'low' } }, toolConfig: { functionCallingConfig: { mode } },
         systemInstruction: { parts: [{ text: 'You are food delivery support. Answer in 2 short sentences using only get_order results. Never guess a status, time or reason.' }] } }),
     });
-    if (!r.ok) throw new Error(`Gemini ${r.status}`);
-    return (await r.json()).candidates[0].content;
+    if (!r.ok) throw new Error(`Gemini ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    const content = (await r.json()).candidates[0].content;
+    console.log(`Gemini ${mode} call took ${Date.now() - started} ms`);
+    return content;
   };
   const first = await call('ANY'); // forces a tool call
   const { functionCall } = first.parts.find((p) => p.functionCall);
