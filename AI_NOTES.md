@@ -11,11 +11,12 @@
 - **AI support kept falling back to the fixed sentence.** The Render logs showed first a timeout, then `503 high demand`. The model's default thinking level was slow, so I set it to low, added retries on 503/429 and a backup model. The answer now says `source: llm`.
 - **Free server sleeps.** I added an UptimeRobot monitor on `/health` every 5 minutes.
 
-## Where I chose not to use AI
+## Where the product does not use AI
 - Order state changes, offer rules, payment checks and ETA are plain code and database rules. The model only words the answer; it never decides a status.
 - The support server picks the order from the logged-in customer, so the model cannot read someone else's order.
 
 ## Design choices (and why)
 - Postgres is the source of truth for orders and offers; Redis only holds locations and the dispatch queue.
 - Locks and a unique index prevent double assignment instead of relying on a single worker.
+- The brief does not give the order body, so order creation accepts several common field names and still rejects bad input with 400.
 - Honest limits are listed in the README.

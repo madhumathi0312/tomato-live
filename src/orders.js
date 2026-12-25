@@ -18,13 +18,34 @@ const RULES = {
 const OWNER = { customer: 'customer_id', restaurant: 'restaurant_id', rider: 'rider_id' };
 
 const uuid = z.string().uuid();
+
+// The brief does not fix the order body, so accept common field names.
+// Price used only when a request gives no price and no total (mock payments).
+const DEFAULT_PRICE = 100;
+function normalizeOrder(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const num = (v) => (v === undefined || v === null || v === '' ? NaN : Number(v));
+  const topTotal = num(b.total ?? b.amount ?? b.total_amount);
+  const items = (Array.isArray(b.items) ? b.items : []).map((raw) => {
+    const it = typeof raw === 'string' ? { name: raw } : raw && typeof raw === 'object' ? raw : {};
+    const price = num(it.price ?? it.unit_price ?? it.amount);
+    return { name: String(it.name ?? it.item_id ?? it.itemId ?? it.id ?? 'item'),
+      qty: num(it.qty ?? it.quantity ?? 1), ...(Number.isNaN(price) ? {} : { price }) };
+  });
+  const lat = num(b.delivery?.lat ?? b.delivery_lat ?? b.drop_lat);
+  const lng = num(b.delivery?.lng ?? b.delivery_lng ?? b.drop_lng);
+  return { restaurant_id: b.restaurant_id ?? b.restaurantId ?? b.restaurant, items,
+    total: Number.isNaN(topTotal) ? undefined : topTotal,
+    ...(Number.isNaN(lat) || Number.isNaN(lng) ? {} : { delivery: { lat, lng } }) };
+}
 const newOrder = z.object({
   restaurant_id: uuid,
   items: z.array(z.object({
-    name: z.string().min(1), qty: z.number().int().positive(), price: z.number().positive().max(100000),
-  })).min(1).max(50),
+    name: z.string().min(1), qty: z.number().int().positive(), price: z.number().positive().max(100000).optional(),
+  })).max(50),
+  total: z.number().positive().max(10000000).optional(),
   delivery: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }).optional(),
-});
+}).refine((o) => o.items.length > 0 || o.total !== undefined, { message: 'Send items or a total', path: ['items'] });
 const toJson = ({ idem_key, body_hash, total, ...o }) => ({ ...o, total: Number(total) });
 
 async function findOwn(id, user) {
@@ -39,12 +60,12 @@ export const orderRouter = Router();
 
 orderRouter.post('/', requireRole('customer'), async (req, res) => {
   const key = z.string().min(1).max(200).parse(req.headers['idempotency-key']);
-  const { restaurant_id, items, delivery } = newOrder.parse(req.body);
+  const { restaurant_id, items, delivery, total: given } = newOrder.parse(normalizeOrder(req.body));
   const found = await db.query("SELECT 1 FROM users WHERE id = $1 AND role = 'restaurant'", [restaurant_id]);
   if (!found.rowCount) throw new ApiError(400, 'BAD_RESTAURANT', 'Restaurant not found');
 
-  const hash = createHash('sha256').update(JSON.stringify({ restaurant_id, items })).digest('hex');
-  const total = items.reduce((sum, i) => sum + Math.round(i.price * 100) * i.qty, 0) / 100;
+  const hash = createHash('sha256').update(JSON.stringify({ restaurant_id, items, given })).digest('hex');
+  const total = given ?? items.reduce((sum, i) => sum + Math.round((i.price ?? DEFAULT_PRICE) * 100) * i.qty, 0) / 100;
   const made = await db.query(
     `INSERT INTO orders (customer_id, restaurant_id, items, total, idem_key, body_hash, drop_lat, drop_lng)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (customer_id, idem_key) DO NOTHING RETURNING *`,
